@@ -1,7 +1,7 @@
 // Bakes the UI font (Inter subset) into static tables, and embeds the app
 // icon (resource ID 1) and version info into rustshot.exe. The icon is
-// Windows MSVC targets only and never fails the build (a missing rc.exe
-// just means no icon). The font outlines are DEFLATE-compressed here with
+// Windows targets only (rc.exe for MSVC, MinGW's windres for GNU) and never
+// fails the build (a missing one just means no icon). The font outlines are DEFLATE-compressed here with
 // the crate's own compressor and inflated on first use. The data files the
 // app downloads on demand (lang/<tag>.txt; src/fetch.rs) are listed with
 // their sizes and SHA-256 in `$OUT_DIR/lang_manifest.rs`.
@@ -26,18 +26,16 @@ fn main() {
     bake_font();
     pack_i18n();
     // Check the *target*, not the host: cross-target checks run build.rs on the host.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
-        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
-    {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    if let Err(e) = embed() {
+    if let Err(e) = embed(env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")) {
         println!("cargo:warning=rustshot: not embedding icon/version info: {e}");
     }
 }
 
-fn embed() -> Result<(), String> {
-    let rc = find_rc().ok_or("rc.exe not found (Windows SDK)")?;
+fn embed(gnu: bool) -> Result<(), String> {
+    let rc = if gnu { windres() } else { find_rc().ok_or("rc.exe not found (Windows SDK)")? };
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
     let out_dir = PathBuf::from(env::var("OUT_DIR").map_err(|e| e.to_string())?);
     let ico = manifest.join("packaging").join("icons").join("rustshot.ico");
@@ -84,23 +82,37 @@ END
 "#
     );
     let rc_path = out_dir.join("rustshot.rc");
-    let res_path = out_dir.join("rustshot.res");
+    let res_path = out_dir.join(if gnu { "rustshot.res.o" } else { "rustshot.res" });
     fs::write(&rc_path, rc_src).map_err(|e| e.to_string())?;
-    let out = Command::new(&rc)
-        .args(["/nologo", "/fo"])
-        .arg(&res_path)
-        .arg(&rc_path)
+    let mut cmd = Command::new(&rc);
+    if gnu {
+        cmd.args(["-O", "coff", "-i"]).arg(&rc_path).arg("-o").arg(&res_path);
+    } else {
+        cmd.args(["/nologo", "/fo"]).arg(&res_path).arg(&rc_path);
+    }
+    let out = cmd
         .output()
         .map_err(|e| format!("running {}: {e}", rc.display()))?;
     if !out.status.success() {
         return Err(format!(
-            "rc.exe failed: {}{}",
+            "{} failed: {}{}",
+            rc.display(),
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         ));
     }
     println!("cargo:rustc-link-arg-bins={}", res_path.display());
     Ok(())
+}
+
+/// MinGW's resource compiler: plain `windres` on Windows, prefixed by the
+/// target when cross-compiling.
+fn windres() -> PathBuf {
+    if cfg!(windows) {
+        return "windres".into();
+    }
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".into());
+    format!("{arch}-w64-mingw32-windres").into()
 }
 
 fn find_rc() -> Option<PathBuf> {
