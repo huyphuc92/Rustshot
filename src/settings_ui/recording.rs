@@ -48,7 +48,6 @@ const RINGS: [(Key, &str); 10] = [
     (key!("color.black"), "#111318"),
 ];
 
-const DEFAULT_MIC: Key = key!("settings.recording.default_mic");
 const DEFAULT_CAM: Key = key!("settings.camera.default_camera");
 
 fn index_of<L, T: PartialEq + Copy>(list: &[(L, T)], v: T) -> usize {
@@ -374,7 +373,7 @@ pub fn section(ui: &mut Ui, s: &mut super::Settings, tok: &Tok) {
     let show_encoder = lists.linux;
     let status = found.map(|f| encoder_status(s.form.rec.encoder, f.ffmpeg.as_deref(), f.openh264));
     let f = &mut s.form.rec;
-    let mics = device_items(&DEFAULT_MIC, found.map(|f| f.mics.as_slice()), &f.mic_dev);
+    let mics = device_items(crate::rec_ui::auto_mic(), found.map(|f| f.mics.as_slice()), &f.mic_dev);
     let on = ui.enabled;
     let gif = f.gif();
     srow(ui, tok, tr!("settings.recording.format"), None, |ui| {

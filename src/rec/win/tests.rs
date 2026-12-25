@@ -502,7 +502,7 @@ fn live_rec_wasapi_loopback_tone() {
     assert!(got.len() > lb.rate() as usize / 4, "samples arrive while the tone plays");
     assert!(peak > 0.005, "the tone is heard (peak {peak})");
     // The default microphone opens and delivers (nothing is kept).
-    match WasapiCapture::open(None) {
+    match WasapiCapture::open("", Default::default()) {
         Ok(mut m) => {
             std::thread::sleep(Duration::from_millis(200));
             let mut v = Vec::new();
@@ -515,6 +515,27 @@ fn live_rec_wasapi_loopback_tone() {
     for (id, name) in wasapi::list_mics() {
         assert!(!id.is_empty());
         eprintln!("mic: {name}");
+    }
+}
+
+/// Prints the microphones and which one is recorded for 15 s: plug one in
+/// and out meanwhile.
+#[test]
+#[ignore = "manual: plug a microphone in and out"]
+fn manual_mic_follows_devices() {
+    let now = std::sync::Arc::new(crate::rec::mic::MicNow::default());
+    let mut m = WasapiCapture::open("", now.clone()).unwrap();
+    let (mut told, mut buf) = (None, Vec::new());
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(500));
+        buf.clear();
+        while m.read(&mut buf) > 0 {}
+        let line = (now.name(), wasapi::list_mics().len(), !buf.is_empty());
+        if told.as_ref() != Some(&line) {
+            eprintln!("{:4.1} s: using {:?} of {}, sound arrives: {}", t0.elapsed().as_secs_f32(), line.0, line.1, line.2);
+            told = Some(line);
+        }
     }
 }
 

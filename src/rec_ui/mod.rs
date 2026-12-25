@@ -234,6 +234,30 @@ pub const GIF_MAX: [u32; 3] = [15, 30, 60];
 pub const COMPACT_W: f32 = 520.0;
 /// The toast when the microphone is silent this long while recording.
 pub const NO_MIC_INPUT: crate::i18n::Key = key!("rec.no_mic_input");
+
+/// A toast while recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    NoMicInput,
+    /// The microphone recorded from now on.
+    MicSwitched(String),
+}
+
+impl Notice {
+    pub fn text(&self) -> String {
+        match self {
+            Notice::NoMicInput => NO_MIC_INPUT.get().into(),
+            Notice::MicSwitched(name) => format!("{}: {name}", tr!("tip.microphone")),
+        }
+    }
+}
+
+/// The microphone lists' first entry (`rec_mic_device = ""`): on Windows
+/// Rustshot chooses (see [`crate::rec::mic`]), elsewhere the sound server.
+pub fn auto_mic() -> &'static str {
+    if cfg!(windows) { tr!("settings.recording.encoder_auto") } else { tr!("settings.recording.default_mic") }
+}
+
 pub const SILENCE: Duration = Duration::from_secs(5);
 /// Peaks below this count as silence (about -50 dBFS).
 const SILENT_PEAK: f32 = 0.003;
@@ -862,6 +886,8 @@ pub struct MicFlags {
     pub open: Arc<AtomicBool>,
     /// The microphone's latest peak (`f32` bits), muted or not.
     pub level: Arc<std::sync::atomic::AtomicU32>,
+    /// Which microphone it is (Windows: it follows plugging in and out).
+    pub now: Arc<crate::rec::mic::MicNow>,
     pub sys_muted: Arc<AtomicBool>,
     pub sys_open: Arc<AtomicBool>,
 }
@@ -1047,7 +1073,9 @@ pub struct Run {
     silent_since: Option<Instant>,
     /// "No mic input" was said (once per recording) / waits to be taken.
     mic_noted: bool,
-    notice: Option<crate::i18n::Key>,
+    /// [`crate::rec::mic::MicNow::switched`] at the last tick.
+    mic_seen: u32,
+    notice: Option<Notice>,
     /// Effects carried out (tests run without windows or a worker).
     #[cfg(test)]
     pub(crate) log: Vec<Effect>,
@@ -1078,6 +1106,7 @@ impl Run {
             discard: false,
             silent_since: None,
             mic_noted: false,
+            mic_seen: 0,
             notice: None,
             #[cfg(test)]
             log: Vec::new(),
@@ -1332,10 +1361,10 @@ impl Run {
         self.m.phase() == Phase::Countdown
     }
 
-    /// A toast for the user (the microphone has been silent for 5 s:
-    /// "No mic input"), once.
-    pub fn take_notice(&mut self) -> Option<&'static str> {
-        self.notice.take().map(crate::i18n::Key::get)
+    /// A toast for the user, once: the microphone has been silent for 5 s
+    /// or none is connected ("No mic input"), or another took over.
+    pub fn take_notice(&mut self) -> Option<Notice> {
+        self.notice.take()
     }
 
     /// The control bar's state now.
@@ -1356,8 +1385,16 @@ impl Run {
     }
 
     /// Watch the microphone while recording: silent (unmuted) for
-    /// [`SILENCE`] → "No mic input", once.
+    /// [`SILENCE`] → "No mic input", once per microphone; plugged in or
+    /// out, so that another is recorded → its name.
     fn watch_mic(&mut self, now: Instant) {
+        let n = self.mic.now.switched();
+        if std::mem::replace(&mut self.mic_seen, n) != n && matches!(self.m.phase(), Phase::Recording | Phase::Paused) {
+            let name = self.mic.now.name();
+            self.silent_since = None;
+            self.mic_noted = name.is_empty();
+            self.notice = Some(if name.is_empty() { Notice::NoMicInput } else { Notice::MicSwitched(name) });
+        }
         let live = self.m.phase() == Phase::Recording && self.has_mic() && !self.muted();
         if !live || self.mic.peak() >= SILENT_PEAK {
             self.silent_since = None;
@@ -1366,7 +1403,7 @@ impl Run {
         let since = *self.silent_since.get_or_insert(now);
         if !self.mic_noted && now.saturating_duration_since(since) >= SILENCE {
             self.mic_noted = true;
-            self.notice = Some(NO_MIC_INPUT);
+            self.notice = Some(Notice::NoMicInput);
         }
     }
 

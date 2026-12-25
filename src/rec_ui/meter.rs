@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use crate::rec::mic::MicNow;
 #[cfg(not(test))]
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,8 @@ pub fn bars(peak: f32) -> (u8, bool) {
 /// An open microphone being metered (see the module docs).
 pub struct MicMeter {
     dev: String,
+    /// The microphone it hears (Windows: it follows plugging in and out).
+    now: Arc<MicNow>,
     level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
 }
@@ -38,11 +41,11 @@ impl MicMeter {
     /// Start metering microphone `dev` ("" = the default). Tests open
     /// nothing (the level is set by hand).
     pub fn open(dev: &str) -> MicMeter {
-        let m = MicMeter { dev: dev.to_string(), level: Arc::default(), stop: Arc::default() };
+        let m = MicMeter { dev: dev.to_string(), now: Arc::default(), level: Arc::default(), stop: Arc::default() };
         #[cfg(not(test))]
         {
-            let (id, level, stop) = (dev.to_string(), m.level.clone(), m.stop.clone());
-            let spawned = std::thread::Builder::new().name("mic-meter".into()).spawn(move || run(&id, &level, &stop));
+            let (id, now, level, stop) = (dev.to_string(), m.now.clone(), m.level.clone(), m.stop.clone());
+            let spawned = std::thread::Builder::new().name("mic-meter".into()).spawn(move || run(&id, &now, &level, &stop));
             if let Err(e) = spawned {
                 eprintln!("rustshot: cannot meter the microphone: {e}");
             }
@@ -53,6 +56,11 @@ impl MicMeter {
     /// The microphone it meters.
     pub fn device(&self) -> &str {
         &self.dev
+    }
+
+    /// The microphone in use, and the changes of the device list.
+    pub fn now(&self) -> &MicNow {
+        &self.now
     }
 
     /// The latest peak, 0..=1.
@@ -74,12 +82,14 @@ impl Drop for MicMeter {
     }
 }
 
-/// Open the microphone `id` on this platform.
+/// Open the microphone `id` on this platform (`now`: told which it is,
+/// where the choice is Rustshot's).
 #[cfg(not(test))]
-fn open_mic(id: &str) -> anyhow::Result<Box<dyn crate::rec::AudioSource>> {
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn open_mic(id: &str, now: &Arc<MicNow>) -> anyhow::Result<Box<dyn crate::rec::AudioSource>> {
     #[cfg(windows)]
     {
-        Ok(Box::new(crate::rec::win::WasapiCapture::open(Some(id))?))
+        Ok(Box::new(crate::rec::win::WasapiCapture::open(id, now.clone())?))
     }
     #[cfg(target_os = "linux")]
     {
@@ -107,10 +117,10 @@ fn open_mic(id: &str) -> anyhow::Result<Box<dyn crate::rec::AudioSource>> {
 /// Read the microphone until told to stop, publishing the peak of every
 /// [`POLL_MS`] window.
 #[cfg(not(test))]
-fn run(id: &str, level: &AtomicU32, stop: &AtomicBool) {
+fn run(id: &str, now: &Arc<MicNow>, level: &AtomicU32, stop: &AtomicBool) {
     #[cfg(windows)]
     crate::rec::win::com_init();
-    let mut src = match open_mic(id) {
+    let mut src = match open_mic(id, now) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("rustshot: microphone level: {e:#}");

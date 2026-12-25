@@ -582,7 +582,13 @@ under the selection, offers:
 - What to record: **Screen** (<kbd>F</kbd>), **Window** (<kbd>W</kbd>,
   click the outlined window) or **Region** (<kbd>R</kbd>, drag one).
 - **Camera**, **Microphone** (with its device and a level meter; MP4 only)
-  and **System audio** (MP4 only).
+  and **System audio** (MP4 only). On Windows the microphone's **Auto**
+  uses one you attached rather than the built-in one: USB first, then a
+  sound jack, then a Bluetooth headset or a webcam, else Windows' default;
+  its name is shown. A USB or jack microphone plugged in while recording
+  takes over at once, and when it is unplugged the next best goes on (a
+  toast says which). A microphone you chose from the list is used whenever
+  it is connected; Auto's choice stands in while it is not.
 - **MP4** (H.264 + AAC, or Opus with OpenH264 on Linux; 30 or 60 fps;
   Low / Medium / High quality; areas larger than 4096 × 2304 are scaled to
   fit) or **GIF** (10, 15 or 24 fps, no sound; it stops by itself at its

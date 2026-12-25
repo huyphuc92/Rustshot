@@ -1288,6 +1288,20 @@ fn record_panel_choices_start_a_recording() {
     assert!(ed(&mut a).rec.dev_open.is_none());
     assert_eq!(ed(&mut a).rec.opts.mic_dev, "{mic-2}");
     assert_eq!(ed(&mut a).rec.mic_label(), "Headset");
+    // The one in use is named: automatic, or standing in for the chosen.
+    ed(&mut a).rec.meter = Some(rec_ui::meter::MicMeter::open("{mic-2}"));
+    ed(&mut a).rec.devs = None;
+    let now = ed(&mut a).rec.meter.as_ref().unwrap().now();
+    now.set("Yeti");
+    now.list_changed();
+    assert!(ed(&mut a).rec.poll_mics());
+    assert!(!ed(&mut a).rec.poll_mics(), "once");
+    assert!(ed(&mut a).rec.devs.is_some(), "listed again");
+    assert_eq!(ed(&mut a).rec.mic_label(), "Yeti");
+    ed(&mut a).rec.opts.mic_dev.clear();
+    assert_eq!(ed(&mut a).rec.mic_label(), format!("{} \u{b7} Yeti", rec_ui::auto_mic()));
+    ed(&mut a).rec.opts.mic_dev = "{mic-2}".into();
+    ed(&mut a).rec.meter = None;
     // The camera: on shows the bubble over the selection, off closes it.
     let (cx, cy) = item(&mut a, |k| matches!(k, toolbar::Kind::Switch { act: Act::RecCamera, .. }));
     click(&mut a, cx, cy);

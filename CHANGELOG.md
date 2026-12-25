@@ -4,6 +4,19 @@ Release notes for each version are on the GitHub release page
 (https://github.com/nappsllc/rustshot/releases). Lines here are for the
 next release.
 
+## Unreleased
+
+- Windows: the microphone is found automatically. With **Auto** (was
+  *Default microphone*) a microphone you plug in (USB, then a sound jack,
+  then a Bluetooth headset's or a webcam's) is used instead of the
+  built-in one, and the Video panel names it. Plugging one in while
+  recording switches to it, unplugging it goes back; before, the rest of
+  the recording was silent. A chosen microphone that is not connected is
+  stood in for the same way until it is back. A toast says which one is
+  recorded now (never in the video).
+- Windows: system sound follows the default output while recording (a
+  headset plugged in takes it over).
+
 ## 0.6.7
 
 - Updates: users on 0.6.1 or earlier still need to download this

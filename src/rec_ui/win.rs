@@ -441,7 +441,7 @@ fn prepare(spec: &RecSpec, mic: MicFlags) -> Result<Parts> {
             }
         }
         if let Some(id) = &spec.mic {
-            match WasapiCapture::open(Some(id)) {
+            match WasapiCapture::open(id, mic.now.clone()) {
                 Ok(a) => audio.push(Box::new(mic.opened(a))),
                 Err(e) => warnings.push(tr!("rec.warn.mic", e = format!("{e:#}"))),
             }

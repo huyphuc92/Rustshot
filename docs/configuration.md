@@ -148,7 +148,7 @@ rec_quality = "medium"            # MP4: "low", "medium" or "high"
 rec_countdown = true              # 3-2-1 before the first frame
 rec_system_audio = true
 rec_mic = false
-rec_mic_device = ""               # "" = the default microphone
+rec_mic_device = ""               # "" = automatic (Windows: one you plug in, else the default)
 rec_camera = false
 rec_camera_device = ""            # "" = the first camera
 rec_camera_shape = "circle"       # "circle", "rounded" or "square"

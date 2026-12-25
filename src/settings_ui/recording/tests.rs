@@ -147,10 +147,10 @@ fn ring_choices() {
 #[test]
 fn device_lists_keep_the_saved_device() {
     let devs = vec![("{a}".to_string(), "Alpha".to_string()), ("{b}".to_string(), "Beta".to_string())];
-    let (n, ids, sel) = device_items(&DEFAULT_MIC, Some(&devs), "");
-    assert_eq!((n, ids, sel), (vec![DEFAULT_MIC.to_string(), "Alpha".into(), "Beta".into()], vec!["".to_string(), "{a}".into(), "{b}".into()], 0));
-    assert_eq!(device_items(&DEFAULT_MIC, Some(&devs), "{b}").2, 2);
-    let (n, ids, sel) = device_items(&DEFAULT_MIC, Some(&devs), "{gone}");
+    let (n, ids, sel) = device_items(crate::rec_ui::auto_mic(), Some(&devs), "");
+    assert_eq!((n, ids, sel), (vec![crate::rec_ui::auto_mic().to_string(), "Alpha".into(), "Beta".into()], vec!["".to_string(), "{a}".into(), "{b}".into()], 0));
+    assert_eq!(device_items(crate::rec_ui::auto_mic(), Some(&devs), "{b}").2, 2);
+    let (n, ids, sel) = device_items(crate::rec_ui::auto_mic(), Some(&devs), "{gone}");
     assert_eq!((n[3].as_str(), ids[3].as_str(), sel), ("Saved device (not connected)", "{gone}", 3));
     // Not listed yet.
     let (n, _, sel) = device_items(&DEFAULT_CAM, None, "{cam}");

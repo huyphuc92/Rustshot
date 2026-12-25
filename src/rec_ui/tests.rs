@@ -677,7 +677,7 @@ fn silent_microphone_is_said_once() {
     run.tick(t + secs(10.9));
     assert_eq!(run.take_notice(), None, "heard at 5 s: the watch starts again");
     run.tick(t + secs(11.0));
-    assert_eq!(run.take_notice(), Some(NO_MIC_INPUT.get()));
+    assert_eq!(run.take_notice(), Some(Notice::NoMicInput));
     run.tick(t + secs(30.0));
     assert_eq!(run.take_notice(), None, "once per recording");
     // Muted: not a problem.
@@ -690,6 +690,34 @@ fn silent_microphone_is_said_once() {
     let mut run = Run::fake(false, false, t);
     run.tick(t);
     run.tick(t + secs(20.0));
+    assert_eq!(run.take_notice(), None);
+}
+
+/// Another microphone takes over while recording: its name, and a silence
+/// watch of its own; none left: "No mic input" at once.
+#[test]
+fn a_microphone_plugged_in_or_out_is_said() {
+    let t = t0();
+    let mut run = Run::fake(true, true, t);
+    run.mic_flags().now.set("Built-in");
+    run.tick(t);
+    run.mic_flags().now.set("Webcam");
+    run.tick(t + secs(1.0));
+    assert_eq!(run.take_notice(), None, "not during the countdown");
+    run.tick(t + secs(4.0));
+    assert_eq!(run.phase(), Phase::Recording);
+    run.tick(t + secs(9.5));
+    assert_eq!(run.take_notice(), Some(Notice::NoMicInput), "silent");
+    run.mic_flags().now.set("Yeti");
+    run.tick(t + secs(10.0));
+    let n = run.take_notice().unwrap();
+    assert_eq!((n.text().as_str(), n), ("Microphone: Yeti", Notice::MicSwitched("Yeti".into())));
+    run.tick(t + secs(15.5));
+    assert_eq!(run.take_notice(), Some(Notice::NoMicInput), "the new one is silent too");
+    run.mic_flags().now.set("");
+    run.tick(t + secs(16.0));
+    assert_eq!(run.take_notice(), Some(Notice::NoMicInput));
+    run.tick(t + secs(30.0));
     assert_eq!(run.take_notice(), None);
 }
 

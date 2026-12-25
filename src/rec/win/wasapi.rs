@@ -16,8 +16,16 @@
 //! ring), so the mixer can place what follows by its own timestamp.
 //! Loopback delivers no packets while nothing plays: the mixer treats the
 //! gap as silence.
+//!
+//! The thread also looks at the device list every [`LOOK`]: the microphone
+//! is the one [`Follower`] chooses (one just plugged in takes over, another
+//! stands in for one unplugged), and the loopback follows the default
+//! output, which Windows moves to a headset when it is plugged in. The
+//! format told to the mixer stays that of the first stream; packets of a
+//! later one that differs are converted ([`adapt`]).
 
 use super::{com_init, in_mta};
+use crate::rec::mic::{adapt, classify, Follower, Mic, MicNow};
 use crate::rec::AudioSource;
 use anyhow::{anyhow, bail, Context, Result};
 use crate::rec::ring::Ring;
@@ -26,21 +34,25 @@ use crate::chan as mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows::core::{GUID, PCWSTR};
-use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::core::{Interface, GUID, PCWSTR, PWSTR};
+use windows::Win32::Devices::FunctionDiscovery::{PKEY_Device_EnumeratorName, PKEY_Device_FriendlyName};
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
+    eCapture, eConsole, eRender, EDataFlow, Headset, IAudioCaptureClient, IAudioClient, IDeviceTopology, IMMDevice,
+    IMMDeviceEnumerator, IPart, MMDeviceEnumerator, Microphone, PKEY_AudioEndpoint_FormFactor, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
     AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
     WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
-use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::Media::KernelStreaming::{IKsJackDescription, KSJACK_DESCRIPTION};
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32, PROPVARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 /// How often the capture thread looks for packets.
 const POLL: Duration = Duration::from_millis(10);
+/// How often it looks whether the devices changed.
+const LOOK: Duration = Duration::from_secs(1);
 /// WASAPI buffer: well above the poll interval.
 const BUFFER_HNS: i64 = 2_000_000;
 /// The format asked for: the mixer's own.
@@ -173,17 +185,20 @@ impl WasapiLoopback {
     }
 }
 
-#[derive(Clone)]
+/// What a capture thread records.
 enum Endpoint {
+    /// The default output's sound.
     Loopback,
-    Mic(Option<String>),
+    /// The microphone the follower chooses; the UI is told which.
+    Mic(Follower, Arc<MicNow>),
 }
 
 impl WasapiCapture {
-    /// A microphone: the endpoint with `device_id`, or the default capture
-    /// device for `None` / `Some("")`.
-    pub fn open(device_id: Option<&str>) -> Result<WasapiCapture> {
-        WasapiCapture::start(Endpoint::Mic(device_id.filter(|s| !s.is_empty()).map(str::to_owned)))
+    /// The microphone with `device_id` while it is connected, else (and for
+    /// "") the automatic choice; `now` is told which one it is. With no
+    /// microphone connected it waits for one, silent.
+    pub fn open(device_id: &str, now: Arc<MicNow>) -> Result<WasapiCapture> {
+        WasapiCapture::start(Endpoint::Mic(Follower::new(device_id), now))
     }
 
     fn start(ep: Endpoint) -> Result<WasapiCapture> {
@@ -259,16 +274,30 @@ fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.context("open the audio device list")
 }
 
-fn device(en: &IMMDeviceEnumerator, ep: &Endpoint) -> Result<IMMDevice> {
+/// The endpoint with `id`.
+fn device(en: &IMMDeviceEnumerator, id: &str) -> Result<IMMDevice> {
+    let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+    unsafe { en.GetDevice(PCWSTR(w.as_ptr())) }.with_context(|| format!("audio device {id} not found"))
+}
+
+/// A string the system allocated, freed.
+fn take_str(s: PWSTR) -> String {
+    let r = unsafe { s.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(s.0 as *const _)) };
+    r
+}
+
+/// The id of the default endpoint of `flow`, if there is one.
+fn default_id(en: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<String> {
+    unsafe { en.GetDefaultAudioEndpoint(flow, eConsole).ok()?.GetId().ok().map(take_str) }
+}
+
+/// The active endpoints of `flow` with their ids.
+fn active(en: &IMMDeviceEnumerator, flow: EDataFlow) -> windows::core::Result<Vec<(String, IMMDevice)>> {
     unsafe {
-        match ep {
-            Endpoint::Loopback => en.GetDefaultAudioEndpoint(eRender, eConsole).context("no audio output device"),
-            Endpoint::Mic(None) => en.GetDefaultAudioEndpoint(eCapture, eConsole).context("no microphone"),
-            Endpoint::Mic(Some(id)) => {
-                let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
-                en.GetDevice(PCWSTR(w.as_ptr())).with_context(|| format!("microphone {id} not found"))
-            }
-        }
+        let all = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+        let devs = (0..all.GetCount()?).filter_map(|i| all.Item(i).ok());
+        Ok(devs.filter_map(|d| Some((take_str(d.GetId().ok()?), d))).collect())
     }
 }
 
@@ -284,10 +313,21 @@ struct Stream {
     mix: Option<Vec<[f32; 2]>>,
 }
 
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
 impl Stream {
     /// Channels handed to the mixer.
     fn out_channels(&self) -> u16 {
         if self.mix.is_some() { 2 } else { self.channels }
+    }
+
+    /// Rate and channels handed to the mixer.
+    fn format(&self) -> (u32, u16) {
+        (self.rate, self.out_channels())
     }
 }
 
@@ -309,10 +349,16 @@ fn stereo_f32() -> WAVEFORMATEXTENSIBLE {
     }
 }
 
-fn open_stream(ep: &Endpoint) -> Result<Stream> {
-    let en = enumerator()?;
-    let dev = device(&en, ep)?;
-    let base = if matches!(ep, Endpoint::Loopback) { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+/// Open the endpoint `id` (`loopback`: an output, for what it plays) and
+/// start capturing.
+fn open_stream(en: &IMMDeviceEnumerator, id: &str, loopback: bool) -> Result<Stream> {
+    let s = init_stream(&device(en, id)?, loopback)?;
+    unsafe { s.client.Start() }.context("start capturing")?;
+    Ok(s)
+}
+
+fn init_stream(dev: &IMMDevice, loopback: bool) -> Result<Stream> {
+    let base = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
     unsafe {
         // The mixer's format, converted by the audio engine.
         let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).context("activate the audio client")?;
@@ -345,28 +391,123 @@ fn open_stream(ep: &Endpoint) -> Result<Stream> {
 
 type Ready = mpsc::SyncSender<Result<(u32, u16)>>;
 
+/// The endpoint a capture thread records and its stream, kept up with the
+/// device list.
+struct Tracker {
+    en: IMMDeviceEnumerator,
+    ep: Endpoint,
+    /// The active endpoints and the default one, at the last look.
+    known: Option<(Vec<String>, Option<String>)>,
+    /// The endpoint being recorded.
+    cur: Option<(String, Stream)>,
+}
+
+impl Tracker {
+    fn flow(&self) -> EDataFlow {
+        if matches!(self.ep, Endpoint::Loopback) { eRender } else { eCapture }
+    }
+
+    /// Look at the devices; when they changed (or nothing is recorded),
+    /// open the one to record now. True when another stream took over. An
+    /// error leaves what is recorded as it is.
+    fn look(&mut self) -> Result<bool> {
+        let flow = self.flow();
+        let mut devs = active(&self.en, flow).context("list the audio devices")?;
+        let default = default_id(&self.en, flow);
+        let ids: Vec<String> = devs.iter().map(|d| d.0.clone()).collect();
+        let listed = self.known.as_ref().is_some_and(|k| k.0 != ids);
+        let known = Some((ids, default.clone()));
+        if self.cur.is_some() && self.known == known {
+            return Ok(false);
+        }
+        // Failures are said once per change, not on every look.
+        let changed = self.known != known;
+        self.known = known;
+        let cur = self.cur.as_ref().map(|c| c.0.clone());
+        let mut failed = None;
+        let (id, stream) = match &mut self.ep {
+            Endpoint::Loopback => {
+                let id = default.context("no audio output device")?;
+                if cur.as_ref() == Some(&id) {
+                    return Ok(false);
+                }
+                let s = open_stream(&self.en, &id, true)?;
+                (id, s)
+            }
+            Endpoint::Mic(follow, now) => {
+                if listed {
+                    now.list_changed();
+                }
+                let mut mics: Vec<Mic> = devs.drain(..).map(|(id, d)| describe(id, &d)).collect();
+                loop {
+                    let Some(m) = follow.choose(&mics, default.as_deref(), cur.as_deref()).cloned() else {
+                        // None connected, or none that opens.
+                        self.cur = None;
+                        now.set("");
+                        return failed.map_or(Ok(false), Err);
+                    };
+                    if cur.as_ref() == Some(&m.id) {
+                        return Ok(false);
+                    }
+                    match open_stream(&self.en, &m.id, false) {
+                        Ok(s) => {
+                            now.set(&m.name);
+                            break (m.id, s);
+                        }
+                        // In use exclusively, just gone, ...: the next best.
+                        Err(e) => {
+                            if changed {
+                                eprintln!("rustshot: microphone {} not opened: {e:#}", m.name);
+                            }
+                            mics.retain(|x| x.id != m.id);
+                            failed.get_or_insert(e);
+                        }
+                    }
+                }
+            }
+        };
+        self.cur = Some((id, stream));
+        Ok(true)
+    }
+}
+
 fn run(ep: Endpoint, ready: Ready, ring: &Ring, stop: &AtomicBool) {
     com_init();
-    let s = match open_stream(&ep).and_then(|s| unsafe { s.client.Start() }.map(|_| s).context("start capturing")) {
-        Ok(s) => s,
+    let first = enumerator().and_then(|en| {
+        let mut t = Tracker { en, ep, known: None, cur: None };
+        t.look().map(|_| t)
+    });
+    let mut t = match first {
+        Ok(t) => t,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
-    ring.set_cap(s.rate as usize * usize::from(s.out_channels()));
-    let _ = ready.send(Ok((s.rate, s.out_channels())));
+    // No microphone yet: what one will be asked for.
+    let told = t.cur.as_ref().map_or((WANT_RATE, 2), |c| c.1.format());
+    ring.set_cap(told.0 as usize * usize::from(told.1));
+    let _ = ready.send(Ok(told));
     let qpc = Qpc::new();
     let (mut raw, mut buf) = (Vec::new(), Vec::new());
+    // The next packet is another stream's first: placed by its own time.
+    let mut cut = false;
+    let mut looked = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(POLL);
-        if let Err(e) = drain(&s, &qpc, ring, &mut raw, &mut buf) {
-            // Device unplugged or changed: the source goes quiet (silence).
-            eprintln!("rustshot: audio capture stopped: {e}");
-            break;
+        if let Some((_, s)) = &t.cur
+            && let Err(e) = drain(s, &qpc, ring, told, &mut cut, &mut raw, &mut buf)
+        {
+            // Unplugged or its format changed: silent until the next look.
+            eprintln!("rustshot: audio capture interrupted: {e}");
+            t.cur = None;
+        }
+        if looked.elapsed() >= LOOK {
+            looked = Instant::now();
+            // On an error what is recorded stays; the next look tries again.
+            cut |= t.look().unwrap_or(false);
         }
     }
-    let _ = unsafe { s.client.Stop() };
 }
 
 /// Maps QPC positions (100-ns units, as `GetBuffer` reports them) to
@@ -394,7 +535,16 @@ impl Qpc {
     }
 }
 
-fn drain(s: &Stream, qpc: &Qpc, ring: &Ring, raw: &mut Vec<f32>, buf: &mut Vec<f32>) -> windows::core::Result<()> {
+/// Move the packets `s` has into `ring`, in the format `told` to the mixer.
+fn drain(
+    s: &Stream,
+    qpc: &Qpc,
+    ring: &Ring,
+    told: (u32, u16),
+    cut: &mut bool,
+    raw: &mut Vec<f32>,
+    buf: &mut Vec<f32>,
+) -> windows::core::Result<()> {
     unsafe {
         while s.capture.GetNextPacketSize()? > 0 {
             let (mut data, mut frames, mut flags, mut qpos) = (std::ptr::null_mut(), 0u32, 0u32, 0u64);
@@ -413,14 +563,19 @@ fn drain(s: &Stream, qpc: &Qpc, ring: &Ring, raw: &mut Vec<f32>, buf: &mut Vec<f
                 .flatten();
             // Without a usable timestamp: it was just captured.
             let at = stamped.unwrap_or_else(|| Instant::now().checked_sub(len).unwrap_or_else(Instant::now));
-            let cont = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 == 0;
-            match &s.mix {
+            let cont = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 == 0 && !std::mem::take(cut);
+            let data = match &s.mix {
                 Some(m) => {
                     buf.clear();
                     downmix(m, raw, buf);
-                    ring.push(at, buf, cont);
+                    &*buf
                 }
-                None => ring.push(at, raw, cont),
+                None => &*raw,
+            };
+            if s.format() == told {
+                ring.push(at, data, cont);
+            } else {
+                ring.push(at, &adapt(data, s.format(), told), cont);
             }
         }
     }
@@ -429,36 +584,59 @@ fn drain(s: &Stream, qpc: &Qpc, ring: &Ring, raw: &mut Vec<f32>, buf: &mut Vec<f
 
 /// Active microphones as (endpoint id, friendly name).
 pub fn list_mics() -> Vec<(String, String)> {
-    in_mta(|| list(eCapture).unwrap_or_default())
+    in_mta(|| {
+        let devs = enumerator().and_then(|en| Ok(active(&en, eCapture)?)).unwrap_or_default();
+        devs.into_iter().map(|(id, d)| (friendly_name(&d).unwrap_or_else(|| id.clone()), id)).map(|(n, id)| (id, n)).collect()
+    })
 }
 
-fn list(flow: windows::Win32::Media::Audio::EDataFlow) -> Result<Vec<(String, String)>> {
-    let en = enumerator()?;
-    let mut out = Vec::new();
+/// The property `key` of `dev`, read by `get`.
+fn prop<T>(dev: &IMMDevice, key: &PROPERTYKEY, get: impl FnOnce(&PROPVARIANT) -> windows::core::Result<T>) -> Option<T> {
     unsafe {
-        let all = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
-        for i in 0..all.GetCount()? {
-            let Ok(dev) = all.Item(i) else { continue };
-            let Ok(id) = dev.GetId() else { continue };
-            let ids = id.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(id.0 as *const _));
-            let name = dev
-                .OpenPropertyStore(STGM_READ)
-                .and_then(|ps| {
-                    let mut v = ps.GetValue(&PKEY_Device_FriendlyName)?;
-                    let s = PropVariantToStringAlloc(&v);
-                    let _ = PropVariantClear(&mut v);
-                    let s = s?;
-                    let r = s.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(s.0 as *const _));
-                    Ok(r)
-                })
-                .unwrap_or_default();
-            let name = if name.is_empty() { ids.clone() } else { name };
-            out.push((ids, name));
+        let mut v = dev.OpenPropertyStore(STGM_READ).ok()?.GetValue(key).ok()?;
+        let r = get(&v).ok();
+        let _ = PropVariantClear(&mut v);
+        r
+    }
+}
+
+fn prop_str(dev: &IMMDevice, key: &PROPERTYKEY) -> Option<String> {
+    prop(dev, key, |v| unsafe { PropVariantToStringAlloc(v) }.map(take_str)).filter(|s| !s.is_empty())
+}
+
+fn friendly_name(dev: &IMMDevice) -> Option<String> {
+    prop_str(dev, &PKEY_Device_FriendlyName)
+}
+
+/// What the choice of a microphone goes by.
+fn describe(id: String, dev: &IMMDevice) -> Mic {
+    let name = friendly_name(dev).unwrap_or_else(|| id.clone());
+    let bus = prop_str(dev, &PKEY_Device_EnumeratorName).unwrap_or_default();
+    let form = prop(dev, &PKEY_AudioEndpoint_FormFactor, |v| unsafe { PropVariantToUInt32(v) });
+    let voice = form.is_some_and(|f| f == Microphone.0 as u32 || f == Headset.0 as u32);
+    let class = classify(&bus, on_jack(dev).unwrap_or(false), voice, &name);
+    Mic { id, name, class }
+}
+
+/// Whether the endpoint is a socket (not a device built into the PC), as
+/// its driver describes it.
+fn on_jack(dev: &IMMDevice) -> windows::core::Result<bool> {
+    /// `ePortConnJack`.
+    const JACK: i32 = 0;
+    unsafe {
+        let part: IPart = dev.Activate::<IDeviceTopology>(CLSCTX_ALL, None)?.GetConnector(0)?.GetConnectedTo()?.cast()?;
+        let mut p = std::ptr::null_mut();
+        part.Activate(CLSCTX_ALL.0, &IKsJackDescription::IID, Some(&mut p))?;
+        let jacks = IKsJackDescription::from_raw(p);
+        for i in 0..jacks.GetJackCount()? {
+            let mut d = KSJACK_DESCRIPTION::default();
+            jacks.GetJackDescription(i, &mut d)?;
+            if d.PortConnection.0 == JACK {
+                return Ok(true);
+            }
         }
     }
-    Ok(out)
+    Ok(false)
 }
 
 #[cfg(test)]

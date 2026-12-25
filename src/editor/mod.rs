@@ -1077,6 +1077,7 @@ impl App {
         }
         if e.rec.meter.as_ref().is_none_or(|m| m.device() != o.mic_dev) {
             e.rec.meter = Some(rec_ui::meter::MicMeter::open(&o.mic_dev));
+            e.rec.mic_seen = (0, 0);
         }
         let now = Instant::now();
         if now.saturating_duration_since(e.rec.meter_at) < Duration::from_millis(rec_ui::meter::POLL_MS) {
@@ -1084,7 +1085,8 @@ impl App {
         }
         e.rec.meter_at = now;
         let bars = rec_ui::meter::bars(e.rec.meter.as_ref().map_or(0.0, |m| m.peak()));
-        if bars != e.rec.bars {
+        // Plugged in or out: the list again, the name of the one in use.
+        if e.rec.poll_mics() || bars != e.rec.bars {
             e.rec.bars = bars;
             self.repaint();
         }
@@ -1103,13 +1105,14 @@ impl App {
         let Some(run) = self.rec.as_mut() else { return };
         let now = Instant::now();
         let ended = run.tick(now);
-        // "No mic input": the microphone has been silent for 5 s.
+        // "No mic input", or another microphone took over.
         if let Some(n) = run.take_notice()
             && !self.one_shot()
         {
             let at = self.rec_area.map_or((0, 0), |a| (a.0 + a.2 as i32 / 2, a.1 + a.3 as i32 / 2));
-            if !crate::notice::show(crate::notice::Note::plain(n, ToastKind::Error), at, theme::resolve(&self.cfg)) {
-                crate::tray::notify(n);
+            let kind = if n == rec_ui::Notice::NoMicInput { ToastKind::Error } else { ToastKind::Info };
+            if !crate::notice::show(crate::notice::Note::plain(n.text(), kind), at, theme::resolve(&self.cfg)) {
+                crate::tray::notify(&n.text());
             }
         }
         let Some(run) = self.rec.as_ref() else { return };
@@ -2645,6 +2648,9 @@ struct RecPop {
     meter: Option<rec_ui::meter::MicMeter>,
     bars: (u8, bool),
     meter_at: Instant,
+    /// The meter's [`crate::rec::mic::MicNow`] counts when last looked at:
+    /// microphone switches, list changes.
+    mic_seen: (u32, u32),
     /// The camera bubble's shape (image px): the grip hint goes under it.
     grip: Option<FRect>,
 }
@@ -2681,6 +2687,7 @@ impl RecPop {
             meter: None,
             bars: (0, false),
             meter_at: Instant::now(),
+            mic_seen: (0, 0),
             grip: None,
         };
         if mode {
@@ -2693,6 +2700,21 @@ impl RecPop {
         if self.devs.is_none() {
             self.devs = Some(rec_ui::mics());
         }
+    }
+
+    /// Take what the meter found out about the microphones: lists them
+    /// again when some came or went (unless the list is open: its rows
+    /// stay under the pointer). True when the panel changed.
+    fn poll_mics(&mut self) -> bool {
+        let Some(m) = &self.meter else { return false };
+        let (switched, listed) = (m.now().switched(), m.now().listed());
+        let mut changed = std::mem::replace(&mut self.mic_seen.0, switched) != switched;
+        if listed != self.mic_seen.1 && self.dev_open != Some(Dev::Mic) {
+            self.mic_seen.1 = listed;
+            self.devs = Some(rec_ui::mics());
+            changed = true;
+        }
+        changed
     }
 
     /// Start listing the cameras (once per capture), off the UI thread.
@@ -2755,7 +2777,7 @@ impl RecPop {
     fn dev_names(&self, dev: Dev) -> Vec<String> {
         match dev {
             Dev::Mic => {
-                let mut v = vec![DEFAULT_MIC.to_string()];
+                let mut v = vec![rec_ui::auto_mic().to_string()];
                 v.extend(self.devs.iter().flatten().map(|d| d.1.clone()));
                 v
             }
@@ -2802,8 +2824,16 @@ impl RecPop {
     }
 
     fn mic_label(&self) -> String {
+        // The one in use, which may stand in for a chosen one not connected.
+        let used = self.meter.as_ref().map(|m| m.now().name()).filter(|n| !n.is_empty());
         if self.opts.mic_dev.is_empty() {
-            return DEFAULT_MIC.into();
+            return match used {
+                Some(n) => format!("{} \u{b7} {n}", rec_ui::auto_mic()),
+                None => rec_ui::auto_mic().into(),
+            };
+        }
+        if let Some(n) = used {
+            return n;
         }
         let named = self.devs.iter().flatten().find(|d| d.0 == self.opts.mic_dev).map(|d| d.1.clone());
         named.unwrap_or_else(|| tr!("tip.microphone").into())
@@ -2992,7 +3022,6 @@ impl CamSlot {
     }
 }
 
-const DEFAULT_MIC: crate::i18n::Key = key!("settings.recording.default_mic");
 const DEFAULT_CAM: crate::i18n::Key = key!("settings.camera.default_camera");
 
 struct TextDraft {

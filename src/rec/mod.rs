@@ -21,6 +21,8 @@ pub mod mp4;
 pub mod openh264_pins;
 pub mod yuv;
 pub mod mix;
+// Which microphone to record, as they are plugged in and out.
+pub mod mic;
 // Timestamped sound packets from a capture thread (WASAPI, macOS).
 #[cfg(any(windows, target_os = "macos", test))]
 pub(crate) mod ring;
