@@ -460,7 +460,7 @@ impl Default for Config {
             capture_active_monitor: false,
             snap_windows: true,
             snap_tab_hint: true,
-            check_updates: true,
+            check_updates: crate::update::ENABLED,
             download_data: true,
             skip_version: String::new(),
             renderer: "gdi".into(),
@@ -2159,7 +2159,7 @@ bogus = 1
         assert_eq!(back.contrast_opacity, 148);
         assert_eq!(back.user_colors.len(), 10);
         assert!(back.copy_url_after_upload);
-        assert!(back.check_updates);
+        assert_eq!(back.check_updates, crate::update::ENABLED);
         let off = to_toml(&Config { check_updates: false, ..Config::default() });
         assert!(!parse_config(&off).unwrap().check_updates);
         assert_eq!(back.skip_version, "");

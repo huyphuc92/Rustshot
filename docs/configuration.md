@@ -135,7 +135,7 @@ s3_path_style = true              # false = virtual-hosted (<bucket>.<endpoint>)
 upload_recordings = false         # upload a recording when it is saved (Copy link is then instant)
 
 # Updates
-check_updates = true              # the daemon checks GitHub once a day
+check_updates = false             # no effect: updates are turned off in this fork
 download_data = true              # fetch the blur model / language files from this version's GitHub release when needed
 skip_version = ""                 # a version the daily check ignores ("Skip this version")
 

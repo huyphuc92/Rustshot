@@ -128,7 +128,6 @@ fn get_layout_is_the_menu_model() {
         (16, "Capture screen"),
         (17, "Capture window"),
         (11, "Settings…"),
-        (12, "Check for updates"),
         (13, "Start at login"),
         (100, "separator"),
         (14, "Quit Rustshot"),
@@ -138,7 +137,7 @@ fn get_layout_is_the_menu_model() {
     .collect();
     assert_eq!(labels(root), want);
     // Start at login is a check item, on.
-    let auto = root.items()[2].items()[5].inner();
+    let auto = root.items()[2].items()[4].inner();
     assert_eq!(auto.items()[1].get("toggle-type").and_then(Value::as_str), Some("checkmark"));
     assert_eq!(auto.items()[1].get("toggle-state").and_then(Value::as_i32), Some(1));
     // Depth 0: the root alone; one item; only the asked properties.

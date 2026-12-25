@@ -24,6 +24,15 @@ pub struct Asset {
     pub size: u64,
 }
 
+/// In-app updates, off in this fork: the releases they would install are
+/// upstream's (`nappsllc/rustshot`), which would replace this build. Nothing
+/// checks for, offers or installs one, and the UI shows no way to. To turn
+/// them on, publish releases of this fork, point the constants below at its
+/// repository and set this to true. Data files (src/fetch.rs) are separate.
+pub const ENABLED: bool = false;
+/// Error text of an update asked for while [`ENABLED`] is false.
+pub const DISABLED: &str = "updates are turned off in this build";
+
 const RELEASES_HOST: &str = "api.github.com";
 const RELEASES_PATH: &str = "/repos/nappsllc/rustshot/releases/latest";
 pub const RELEASES_PREFIX: &str = "https://github.com/nappsllc/rustshot/";
@@ -703,6 +712,9 @@ pub fn fetch_verified(
         .iter()
         .find(|a| a.name == SUMS_NAME)
         .ok_or("this release has no SHA256SUMS; refusing to install")?;
+    if !ENABLED {
+        return Err(DISABLED.into());
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let sums_path = dir.join(SUMS_NAME);
     let dest = dir.join(&asset.name);
@@ -881,7 +893,7 @@ pub fn checking() -> bool {
 /// else checks). Same rules as the daemon's: the stamp on success,
 /// `skip_version` honoured. `None` when disabled or store-managed.
 pub fn spawn_once(enabled: bool) -> Option<crate::chan::Receiver<Release>> {
-    if !enabled || update_channel().is_some() || cfg!(test) {
+    if !ENABLED || !enabled || update_channel().is_some() || cfg!(test) {
         return None;
     }
     let stamp = crate::config::config_dir().join(STAMP_FILE);
@@ -926,7 +938,7 @@ pub fn spawn_checker(enabled: bool) -> Option<crate::chan::Receiver<Release>> {
     // turned off and on again while it slept) sees it and stops before it
     // checks or writes the day's stamp.
     let generation = CHECKER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    if !enabled || update_channel().is_some() {
+    if !ENABLED || !enabled || update_channel().is_some() {
         return None;
     }
     let (tx, rx) = crate::chan::channel();
@@ -993,6 +1005,9 @@ fn run_checker(
 
 /// Ask GitHub for the latest release; `Some` only if newer than this build.
 pub fn check_now() -> Result<Option<Release>, String> {
+    if !ENABLED {
+        return Err(DISABLED.into());
+    }
     let body = latest_json()?;
     let release = parse_latest(&body);
     Ok(release.filter(|r| is_newer(&r.version, env!("CARGO_PKG_VERSION"))))
@@ -1082,6 +1097,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&stamp).unwrap(), (now + DAY_SECS + 1).to_string(), "a failure keeps the stamp");
         assert!(spawn_once(true).is_none() && !checking(), "never in tests");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Updates are off in this fork: no check (not even with the setting
+    /// on), and a release that would otherwise be fine is not downloaded.
+    #[test]
+    fn updates_are_locked() {
+        assert!(!ENABLED);
+        assert!(spawn_checker(true).is_none());
+        assert_eq!(check_now().unwrap_err(), DISABLED);
+        let dir = std::env::temp_dir().join(format!("rustshot-test-locked-{}", std::process::id()));
+        let rel = rel_with(&["rustshot-9.9.9-setup.exe", SUMS_NAME]);
+        assert_eq!(fetch_verified(&rel, &rel.assets[0], &dir, &|_, _| true).unwrap_err(), DISABLED);
+        assert!(!dir.exists(), "nothing was written");
     }
 
     #[test]
