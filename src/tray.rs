@@ -234,7 +234,10 @@ fn menu_old(autostart: Option<bool>, rec: Option<RecMenu>, pins: bool) -> Vec<Me
     if pins {
         v.push(MenuItem::ClosePins);
     }
-    v.extend([MenuItem::Settings, MenuItem::CheckUpdates]);
+    v.push(MenuItem::Settings);
+    if crate::update::ENABLED {
+        v.push(MenuItem::CheckUpdates);
+    }
     if let Some(on) = autostart {
         v.push(MenuItem::Autostart(on));
     }
@@ -850,13 +853,13 @@ mod tests {
                 MenuItem::CaptureFull,
                 MenuItem::CaptureWindow,
                 MenuItem::Settings,
-                MenuItem::CheckUpdates,
                 MenuItem::Autostart(true),
                 MenuItem::Separator,
                 MenuItem::Quit
             ]
         );
-        assert_eq!(menu(None, None).len(), 7);
+        assert_eq!(menu(None, None).len(), 6);
+        assert!(!menu(None, None).contains(&MenuItem::CheckUpdates), "updates are off in this build");
         // The full menu: Record with the capture actions, History before Settings.
         let f = menu_full(None, None, false, Some(4), true);
         assert_eq!(f[..6], [MenuItem::Capture, MenuItem::CaptureFull, MenuItem::CaptureWindow, MenuItem::Record, MenuItem::History(4), MenuItem::Settings]);

@@ -376,7 +376,7 @@ rustshot launcher                 # the capture launcher: what, after a delay, t
 rustshot history                  # open the History window
 rustshot history --list           # print captures: captured, kind, WxH, bytes, file (tab-separated)
 rustshot settings                 # open the Settings window
-rustshot update                   # check for a newer release
+rustshot update                   # turned off in this fork
 rustshot data                     # where the blur model and language files are, or where to get them
 rustshot data --fetch             # download the missing ones now
 rustshot config                   # show the config file
@@ -406,7 +406,6 @@ save_path = ""                    # "" = Pictures/rustshot
 filename_pattern = "%F_%H-%M"
 capture_hotkey = "Shift+Meta+X"   # Meta = Win, Cmd or Super
 history_days = 30
-check_updates = true
 download_data = true
 ```
 
@@ -424,9 +423,7 @@ stay on your computer. OCR, QR codes and the camera's background blur
 run on your machine.
 
 Rustshot makes only these requests by itself, all anonymous and to
-GitHub: the daemon's update check (one call to the GitHub Releases API,
-at most once a day, direct downloads only; off with
-`check_updates = false`), and a language file or the blur model from the
+GitHub: a language file or the blur model from the
 release when one is first needed (off with `download_data = false`). See
 [PRIVACY.md](PRIVACY.md).
 

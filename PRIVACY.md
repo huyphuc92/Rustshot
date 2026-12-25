@@ -68,7 +68,8 @@ Rustshot does not collect, store or transmit personal data or telemetry.
   window title, saved path and upload link. Entries older than 30 days, or
   past the 2 GB cap, are deleted automatically; **Clear history** deletes all
   of them. Nothing in History is uploaded or synced.
-- Update check (direct downloads only; off with `check_updates = false` or in
+- Update check (turned off in this fork: no request is made; what follows
+  is upstream's behavior; direct downloads only; off with `check_updates = false` or in
   Settings): at most once a day, and when you choose *Check for updates*, the
   daemon sends one anonymous request to the GitHub Releases API
   (`api.github.com`) for the latest release. Store, Flathub and Snap installs

@@ -688,10 +688,13 @@ fn general(ui: &mut Ui, s: &mut Settings, tok: &Tok) {
             hid = ui.switch("show_tray", &mut f.show_tray, tok) && !f.show_tray;
         });
     }
-    ui.sec(tr!("settings.general.updates"), tok);
-    srow(ui, tok, tr!("settings.general.check_for_updates_automatically"), Some(tr!("settings.general.check_for_updates_automatically.help")), |ui| {
-        ui.switch("check_updates", &mut f.check_updates, tok);
-    });
+    // (Updates off in this build: the data files' switch ends Behavior.)
+    if crate::update::ENABLED {
+        ui.sec(tr!("settings.general.updates"), tok);
+        srow(ui, tok, tr!("settings.general.check_for_updates_automatically"), Some(tr!("settings.general.check_for_updates_automatically.help")), |ui| {
+            ui.switch("check_updates", &mut f.check_updates, tok);
+        });
+    }
     srow(ui, tok, tr!("settings.general.download_data"), Some(tr!("settings.general.download_data.help")), |ui| {
         // Applied when saved (Cancel leaves downloads as they were).
         ui.switch("download_data", &mut f.download_data, tok);
@@ -1293,9 +1296,11 @@ fn about(ui: &mut Ui, tok: &Tok, click: &mut Option<Click>) {
     let vw = ui.text_w(12.0, &ver);
     let saved = ui.ctl_h;
     ui.ctl_h = 16.0;
-    let link = FRect { x: tx + vw, y: vy, w: ui.text_w(12.0, tr!("settings.about.check_for_updates")) + 2.0, h: 16.0 };
-    if ui.place(link).clink("check_updates_now", tr!("settings.about.check_for_updates"), 12.0, false, tok) {
-        *click = Some(Click::CheckUpdates);
+    if crate::update::ENABLED {
+        let link = FRect { x: tx + vw, y: vy, w: ui.text_w(12.0, tr!("settings.about.check_for_updates")) + 2.0, h: 16.0 };
+        if ui.place(link).clink("check_updates_now", tr!("settings.about.check_for_updates"), 12.0, false, tok) {
+            *click = Some(Click::CheckUpdates);
+        }
     }
     ui.ctl_h = saved;
     for (i, l) in lines.iter().enumerate() {
