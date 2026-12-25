@@ -4432,6 +4432,7 @@ mod tests {
         app.kind = RunKind::Daemon;
         let (_tx, rx) = crate::chan::channel();
         app.updates = Some(rx);
+        app.cfg.check_updates = true;
         let cfg = Config { save_format: "jpg".into(), check_updates: false, ..Config::default() };
         app.reload_config(cfg.clone());
         assert_eq!(app.cfg, cfg);

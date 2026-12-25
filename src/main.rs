@@ -206,7 +206,7 @@ Commands:
             launching again while it runs triggers a capture). Windows, with the
             tray icon off: nothing runs in the background (a plain launch opens
             Settings); --force runs it anyway
-  update    Check for a newer release and open its download page
+  update    Turned off in this build (it would install upstream's)
   data      List the data files (blur model, languages): where each is, or which file
             to download from where (--fetch: download what is missing now)
   settings  Open the Settings window
@@ -899,6 +899,10 @@ fn run() -> Result<()> {
             exit(fetch::cli(fetch))
         }
         Cmd::Update => {
+            if !update::ENABLED {
+                println!("Rustshot {}: {}.", env!("CARGO_PKG_VERSION"), update::DISABLED);
+                return Ok(());
+            }
             if let Some(channel) = update::update_channel() {
                 println!("Rustshot is managed by {channel}; update it there.");
                 return Ok(());

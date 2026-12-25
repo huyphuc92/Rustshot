@@ -69,7 +69,7 @@ fn form_writes_what_changed() {
     let mut f = Form::new(&cfg, None);
     f.theme = 2;
     f.renderer = 1;
-    f.check_updates = false;
+    f.check_updates = !cfg.check_updates;
     f.capture = Chord::parse("Ctrl+Alt+F9");
     f.quit = None;
     f.full = Chord::parse("Ctrl+Alt+F1");
@@ -93,7 +93,7 @@ fn form_writes_what_changed() {
     // The renderer choice only exists on Windows; elsewhere the form already
     // starts at "software", so the default spelling is kept.
     let renderer = if cfg!(windows) { "software" } else { "gdi" };
-    assert_eq!((c.theme.as_str(), c.renderer.as_str(), c.check_updates), ("light", renderer, false));
+    assert_eq!((c.theme.as_str(), c.renderer.as_str(), c.check_updates), ("light", renderer, !cfg.check_updates));
     assert_eq!((c.capture_hotkey.as_str(), c.quit_hotkey.as_str()), ("Ctrl+Alt+F9", ""));
     assert_eq!((c.capture_full_hotkey.as_str(), c.capture_window_hotkey.as_str(), c.repeat_hotkey.as_str()), ("Ctrl+Alt+F1", "", "Ctrl+Alt+F2"));
     assert_eq!((c.show_tray, c.copy_after_capture, c.shutter_sound), (false, true, true));
@@ -2492,8 +2492,7 @@ fn general_controls_click() {
     assert!(s.form.show_tray && s.modal.is_none());
     click(&mut s, &mut focus, "autostart", 1.0);
     assert_eq!(s.form.autostart, Some(false));
-    click(&mut s, &mut focus, "check_updates", 1.0);
-    assert!(!s.form.check_updates, "update checks are in General");
+    assert!(focus.rect_of("download_data").is_some() && focus.rect_of("check_updates").is_none(), "no update switch: updates are off in this build");
     click(&mut s, &mut focus, "accent_teal", 1.5);
     assert_eq!(s.form.accent, 1);
     s.form.theme = 1; // Dark
@@ -2699,15 +2698,15 @@ fn key_rows_cover_every_action() {
     }
 }
 
-/// About: the links open only their fixed URLs, Check for updates the
-/// update dialog.
+/// About: the links open only their fixed URLs; no Check for updates
+/// (updates are off in this build).
 #[test]
 fn about_links() {
     let mut s = sample();
     s.section = ABOUT;
     let mut focus = FocusState::default();
-    assert_eq!(click(&mut s, &mut focus, "check_updates_now", 1.0), Some(Click::CheckUpdates));
     assert_eq!(click(&mut s, &mut focus, "link_powernapps", 1.0), Some(Click::Link(crate::actions::POWERNAPPS)));
+    assert!(focus.rect_of("check_updates_now").is_none());
 }
 
 /// Upload: with the shared built-in Imgur key, a line under the field

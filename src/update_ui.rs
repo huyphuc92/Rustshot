@@ -619,6 +619,10 @@ pub fn check() {
 }
 
 fn request(req: Request) {
+    if !update::ENABLED {
+        eprintln!("{}", update::DISABLED);
+        return;
+    }
     #[cfg(target_os = "macos")]
     {
         let out = |state| match state {
@@ -846,6 +850,10 @@ struct Installer {
 /// dialog may close meanwhile (a cancel it no longer waits for): then
 /// nobody reads the reports, and the cleanup still happens here.
 fn download(rel: Release, tx: Sender<In>, phase: Arc<AtomicU8>) {
+    if !update::ENABLED {
+        let _ = tx.send(In::Fetched(Err(update::DISABLED.into())));
+        return;
+    }
     let _one = lock(&WORKER);
     let commit = || phase.compare_exchange(RUNNING, COMMITTED, Ordering::SeqCst, Ordering::SeqCst).is_ok();
     let kind = update::detect_install();

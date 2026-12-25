@@ -881,8 +881,7 @@ set up above.
   login item. The Store build's startup task ("Rustshot hotkeys") does the
   same at sign-in: it starts Rustshot, which exits at once.
 - Launching Rustshot, or **Rustshot Settings** in the Start menu, opens
-  Settings. **About › Check for updates** there installs the update by
-  itself; a capture started by Win+Shift+S checks once a day too.
+  Settings.
 - A capture started by Win+Shift+S has no other global hotkeys (the
   *While recording* keys and the recording pill work). Its process stays
   while its pins, Edit, History or Settings windows, the thumbnail, a
@@ -940,7 +939,7 @@ on the left picks the section:
   with the *While recording* chords, and every editor shortcut, one
   action a row (the tools by their toolbar names; two columns where the
   rows are slim).
-- **About:** the version, *Check for updates* and the powernapps.net link.
+- **About:** the version and the powernapps.net link.
 
 Every section fits the window; nothing scrolls.
 
@@ -952,6 +951,11 @@ pasting into the text fields needs `wl-paste` (Wayland), `xclip` or
 `config.toml` in your editor instead.
 
 ## Updates
+
+> **Turned off in this fork.** Updates would install upstream's releases
+> over this build, so nothing checks for, offers or installs one, whatever
+> `check_updates` says (`ENABLED` in `src/update.rs`). The rest of this
+> section describes upstream's behavior.
 
 The daemon checks GitHub for a new release once a day (turn it off in
 Settings › General or with `check_updates = false`); `rustshot update` checks
